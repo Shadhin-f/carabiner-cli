@@ -78,7 +78,16 @@ export const FlagSchema = z
     risk: z.array(z.string()).default([]),
     description: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((flag, ctx) => {
+    if (flag.type === 'enum' && !flag.enum) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['enum'],
+        message: 'a flag of type "enum" requires a non-empty `enum:` list',
+      });
+    }
+  });
 export type Flag = z.infer<typeof FlagSchema>;
 
 /** A positional argument, appended after flags in declaration order. */
@@ -94,7 +103,16 @@ export const PositionalSchema = z
     pattern: z.string().min(1).optional(),
     description: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((positional, ctx) => {
+    if (positional.type === 'enum' && !positional.enum) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['enum'],
+        message: 'a positional of type "enum" requires a non-empty `enum:` list',
+      });
+    }
+  });
 export type Positional = z.infer<typeof PositionalSchema>;
 
 /** One exposed CLI operation: a fixed argv prefix plus the args that may follow it. */

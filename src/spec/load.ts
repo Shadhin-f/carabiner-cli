@@ -8,9 +8,19 @@
  * Implementation: task T1.
  */
 
-import { NotImplementedError, SpecError } from '../errors.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+
+import { parse as parseYaml } from 'yaml';
+import { ZodError } from 'zod';
+
+import { SpecError } from '../errors.js';
 import {
+  SpecSchema,
+  type EffectiveLimits,
+  type NormalizedFlag,
   type NormalizedOperation,
+  type NormalizedPositional,
   type NormalizedSpec,
   type Spec,
   TOOL_NAME_RE,
@@ -39,13 +49,46 @@ export interface LoadSpecOptions {
  * @returns absolute path to the spec.
  * @throws SpecError when no candidate exists.
  */
-export function resolveSpecPath(_options: LoadSpecOptions = {}): string {
-  throw new NotImplementedError('resolveSpecPath', 'T1');
+export function resolveSpecPath(options: LoadSpecOptions = {}): string {
+  const cwd = options.cwd ?? process.cwd();
+  if (options.specPath) {
+    const resolved = isAbsolute(options.specPath) ? options.specPath : join(cwd, options.specPath);
+    if (!existsSync(resolved)) {
+      throw new SpecError(`spec file not found: ${resolved}`, {
+        fix: 'Check the path passed to --spec, or run `carabiner probe` to generate one.',
+      });
+    }
+    return resolved;
+  }
+  for (const candidate of SPEC_FILENAME_CANDIDATES) {
+    const resolved = join(cwd, candidate);
+    if (existsSync(resolved)) return resolved;
+  }
+  throw new SpecError(
+    `no spec file found (tried ${SPEC_FILENAME_CANDIDATES.join(', ')} in ${cwd})`,
+    { fix: 'Run `carabiner probe <bin>` to generate a carabiner.yaml, or pass --spec explicitly.' },
+  );
 }
 
 /** Read + parse + validate + normalize a spec from disk. */
-export function loadSpec(_options: LoadSpecOptions = {}): NormalizedSpec {
-  throw new NotImplementedError('loadSpec', 'T1');
+export function loadSpec(options: LoadSpecOptions = {}): NormalizedSpec {
+  const specPath = resolveSpecPath(options);
+  let raw: string;
+  try {
+    raw = readFileSync(specPath, 'utf8');
+  } catch (cause) {
+    throw new SpecError(`cannot read spec file: ${specPath}`, { cause });
+  }
+  let doc: unknown;
+  try {
+    doc = parseYaml(raw);
+  } catch (cause) {
+    throw new SpecError(`cannot parse spec file as YAML: ${specPath}`, {
+      fix: 'Check for YAML syntax errors (indentation, unescaped colons, etc).',
+      cause,
+    });
+  }
+  return parseSpec(doc, specPath);
 }
 
 /**
@@ -54,8 +97,12 @@ export function loadSpec(_options: LoadSpecOptions = {}): NormalizedSpec {
  * Split out from `loadSpec` so tests and `probe` can normalize in-memory specs
  * without touching the filesystem.
  */
-export function parseSpec(_doc: unknown, _specPath?: string): NormalizedSpec {
-  throw new NotImplementedError('parseSpec', 'T1');
+export function parseSpec(doc: unknown, specPath?: string): NormalizedSpec {
+  const result = SpecSchema.safeParse(doc);
+  if (!result.success) {
+    throw zodErrorToSpecError(result.error);
+  }
+  return normalizeSpec(result.data, specPath);
 }
 
 /**
@@ -65,8 +112,137 @@ export function parseSpec(_doc: unknown, _specPath?: string): NormalizedSpec {
  *   - merge operation-level limits over `defaults`,
  *   - attach `id` / `yamlPath` for error messages and audit records.
  */
-export function normalizeSpec(_spec: Spec, _specPath?: string): NormalizedSpec {
-  throw new NotImplementedError('normalizeSpec', 'T1');
+export function normalizeSpec(spec: Spec, specPath?: string): NormalizedSpec {
+  const operations: NormalizedOperation[] = [];
+  const byToolName = new Map<string, NormalizedOperation>();
+
+  for (const [id, op] of Object.entries(spec.operations)) {
+    const opPath = yamlPath('operations', id);
+
+    let toolName: string;
+    if (op.tool_name) {
+      toolName = op.tool_name;
+    } else {
+      try {
+        toolName = deriveToolName(spec.bin, op.argv);
+      } catch (cause) {
+        throw new SpecError((cause as Error).message, {
+          path: yamlPath('operations', id, 'argv'),
+          fix: 'Set an explicit tool_name on this operation.',
+          cause,
+        });
+      }
+    }
+    if (byToolName.has(toolName)) {
+      throw new SpecError(`duplicate tool_name "${toolName}"`, {
+        path: yamlPath('operations', id, 'tool_name'),
+        fix: 'Set a distinct tool_name on this operation (derived names collide, e.g. "docker compose up" vs "docker-compose up").',
+      });
+    }
+
+    const seenArgKeys = new Set<string>();
+    const flags: NormalizedFlag[] = op.flags.map((flag, i) => {
+      const flagPath = yamlPath('operations', id, 'flags', i, 'name');
+      let argKey: string;
+      try {
+        argKey = toArgKey(flag.name);
+      } catch (cause) {
+        throw new SpecError((cause as Error).message, { path: flagPath, cause });
+      }
+      if (seenArgKeys.has(argKey)) {
+        throw new SpecError(`duplicate argument key "${argKey}" derived from "${flag.name}"`, {
+          path: flagPath,
+          fix: 'Rename this flag, or an earlier flag/positional, so their derived arg keys differ.',
+        });
+      }
+      seenArgKeys.add(argKey);
+      return { ...flag, argKey };
+    });
+
+    const positionals: NormalizedPositional[] = op.positionals.map((positional, i) => {
+      const posPath = yamlPath('operations', id, 'positionals', i, 'name');
+      let argKey: string;
+      try {
+        argKey = toArgKey(positional.name);
+      } catch (cause) {
+        throw new SpecError((cause as Error).message, { path: posPath, cause });
+      }
+      if (seenArgKeys.has(argKey)) {
+        throw new SpecError(
+          `duplicate argument key "${argKey}" derived from "${positional.name}"`,
+          {
+            path: posPath,
+            fix: 'Rename this positional, or an earlier flag/positional, so their derived arg keys differ.',
+          },
+        );
+      }
+      seenArgKeys.add(argKey);
+      return { ...positional, argKey };
+    });
+
+    const limits: EffectiveLimits = {
+      timeout_ms: op.timeout_ms ?? spec.defaults.timeout_ms,
+      max_output_bytes: op.max_output_bytes ?? spec.defaults.max_output_bytes,
+      cwd_jail: op.cwd_jail ?? spec.defaults.cwd_jail,
+      env_passthrough: spec.defaults.env_passthrough,
+    };
+
+    const { flags: _flags, positionals: _positionals, tool_name: _toolName, ...rest } = op;
+    const normalizedOp: NormalizedOperation = {
+      ...rest,
+      id,
+      tool_name: toolName,
+      flags,
+      positionals,
+      limits,
+      yamlPath: opPath,
+    };
+    operations.push(normalizedOp);
+    byToolName.set(toolName, normalizedOp);
+  }
+
+  const { operations: _rawOperations, ...specRest } = spec;
+  return {
+    ...specRest,
+    operations,
+    byToolName,
+    ...(specPath ? { specPath } : {}),
+  };
+}
+
+/** Translate the first zod issue into a `SpecError` with a YAML path and fix hint. */
+function zodErrorToSpecError(error: ZodError): SpecError {
+  const issue = error.issues[0];
+  if (!issue) {
+    return new SpecError('spec failed schema validation');
+  }
+
+  const issuePath = issue.path as (string | number)[];
+
+  if (issue.code === 'unrecognized_keys') {
+    const keys = (issue as { keys: string[] }).keys;
+    const base = issuePath.length ? yamlPath(...issuePath) : '';
+    return new SpecError(`unrecognized key${keys.length > 1 ? 's' : ''}: ${keys.join(', ')}`, {
+      path: base ? `${base}.${keys[0]}` : keys[0],
+      fix: 'Remove the unknown key, or check for a typo against the documented schema.',
+    });
+  }
+
+  const path = yamlPath(...issuePath);
+  if (issuePath[issuePath.length - 1] === 'version') {
+    return new SpecError(issue.message, {
+      path,
+      fix: 'Only spec version 1 is supported.',
+    });
+  }
+  if (issuePath[issuePath.length - 1] === 'enum') {
+    return new SpecError(issue.message, {
+      path,
+      fix: 'A flag or positional of type "enum" requires a non-empty `enum:` list.',
+    });
+  }
+
+  return new SpecError(issue.message, { path });
 }
 
 /* ------------------------------------------------------------------ *
