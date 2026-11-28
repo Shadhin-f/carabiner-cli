@@ -8,8 +8,6 @@
  * Implementation: task T2.
  */
 
-import { NotImplementedError } from '../errors.js';
-
 /** Replacement placeholder written in place of every secret. */
 export const REDACTED = '[REDACTED]';
 
@@ -31,8 +29,15 @@ export const MIN_SECRET_VALUE_LENGTH = 6;
  * Redact `s`, substituting secret-looking values found in `env` plus any
  * `SECRET_VALUE_PATTERNS` hits.
  */
-export function redactString(_s: string, _env: NodeJS.ProcessEnv = process.env): string {
-  throw new NotImplementedError('redactString', 'T2');
+export function redactString(s: string, env: NodeJS.ProcessEnv = process.env): string {
+  let result = s;
+  for (const value of secretValues(env)) {
+    result = result.split(value).join(REDACTED);
+  }
+  for (const pattern of SECRET_VALUE_PATTERNS) {
+    result = result.replace(pattern, REDACTED);
+  }
+  return result;
 }
 
 /** True when an env var *name* looks like it holds a secret. */
@@ -41,6 +46,13 @@ export function isSecretName(name: string): boolean {
 }
 
 /** Env values worth substituting: secret-named and long enough to be distinctive. */
-export function secretValues(_env: NodeJS.ProcessEnv = process.env): string[] {
-  throw new NotImplementedError('secretValues', 'T2');
+export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
+  const values: string[] = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (value && isSecretName(name) && value.length >= MIN_SECRET_VALUE_LENGTH) {
+      values.push(value);
+    }
+  }
+  // Longest first so a secret that is a substring of another is not partially masked.
+  return values.sort((a, b) => b.length - a.length);
 }

@@ -9,7 +9,8 @@
  * Implementation: task T2.
  */
 
-import { NotImplementedError } from '../errors.js';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Directory created next to the serve cwd. Gitignored by default. */
 export const AUDIT_DIR = '.carabiner';
@@ -54,8 +55,8 @@ export interface AuditRecord {
 }
 
 /** Absolute path to the audit log for a given working directory. */
-export function auditPath(_cwd: string): string {
-  throw new NotImplementedError('auditPath', 'T2');
+export function auditPath(cwd: string): string {
+  return join(cwd, AUDIT_DIR, AUDIT_FILENAME);
 }
 
 /**
@@ -64,11 +65,24 @@ export function auditPath(_cwd: string): string {
  * Audit failures must never break a tool call: on I/O error this warns to
  * stderr and returns false rather than throwing.
  */
-export function appendAudit(_cwd: string, _record: AuditRecord): boolean {
-  throw new NotImplementedError('appendAudit', 'T2');
+export function appendAudit(cwd: string, record: AuditRecord): boolean {
+  try {
+    const dir = join(cwd, AUDIT_DIR);
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    appendFileSync(auditPath(cwd), `${JSON.stringify(record)}\n`, 'utf8');
+    return true;
+  } catch (cause) {
+    process.stderr.write(`warning: failed to write audit log: ${String(cause)}\n`);
+    return false;
+  }
 }
 
 /** Read the log back as parsed records. Test and `doctor` helper. */
-export function readAudit(_cwd: string): AuditRecord[] {
-  throw new NotImplementedError('readAudit', 'T2');
+export function readAudit(cwd: string): AuditRecord[] {
+  const path = auditPath(cwd);
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line) as AuditRecord);
 }

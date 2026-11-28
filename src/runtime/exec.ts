@@ -18,7 +18,10 @@
  * Implementation: task T2.
  */
 
-import { NotImplementedError } from '../errors.js';
+import { spawn } from 'node:child_process';
+
+import { CarabinerError } from '../errors.js';
+import { redactString } from './redact.js';
 
 /** Grace period between SIGTERM and SIGKILL when a timeout fires. */
 export const KILL_GRACE_MS = 2_000;
@@ -68,16 +71,139 @@ export interface ExecResult {
  * can surface the child's own output. Only spawn failures (ENOENT, EACCES)
  * reject, as a `CarabinerError`.
  */
-export async function execCapture(_options: ExecOptions): Promise<ExecResult> {
-  throw new NotImplementedError('execCapture', 'T2');
+export async function execCapture(options: ExecOptions): Promise<ExecResult> {
+  const sourceEnv = options.env ?? process.env;
+  const env = filterEnv(options.envPassthrough, sourceEnv);
+  const start = Date.now();
+
+  return new Promise<ExecResult>((resolvePromise, reject) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(options.binPath, options.argv as string[], {
+        cwd: options.cwd,
+        env,
+        shell: false,
+        windowsHide: true,
+        windowsVerbatimArguments: false,
+      });
+    } catch (cause) {
+      reject(
+        new CarabinerError(`failed to spawn ${options.binName ?? options.binPath}`, {
+          code: 'E_SPAWN',
+          cause,
+        }),
+      );
+      return;
+    }
+
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let stdoutTruncated = false;
+    let stderrTruncated = false;
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let timedOut = false;
+    let settled = false;
+    let killGraceTimer: NodeJS.Timeout | undefined;
+
+    const accumulate = (
+      chunk: Buffer,
+      chunks: Buffer[],
+      currentBytes: number,
+      truncated: boolean,
+    ): [number, boolean] => {
+      if (truncated) return [currentBytes + chunk.length, true];
+      const remaining = options.maxOutputBytes - currentBytes;
+      if (remaining <= 0) return [currentBytes + chunk.length, true];
+      if (chunk.length <= remaining) {
+        chunks.push(chunk);
+        return [currentBytes + chunk.length, false];
+      }
+      chunks.push(chunk.subarray(0, remaining));
+      return [currentBytes + chunk.length, true];
+    };
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      [stdoutBytes, stdoutTruncated] = accumulate(chunk, stdoutChunks, stdoutBytes, stdoutTruncated);
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      [stderrBytes, stderrTruncated] = accumulate(chunk, stderrChunks, stderrBytes, stderrTruncated);
+    });
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      killTree(child, 'SIGTERM');
+      killGraceTimer = setTimeout(() => {
+        killTree(child, 'SIGKILL');
+      }, KILL_GRACE_MS);
+    }, options.timeoutMs);
+
+    const finish = (exitCode: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (killGraceTimer) clearTimeout(killGraceTimer);
+      const durationMs = Date.now() - start;
+      const stdout = redactString(Buffer.concat(stdoutChunks).toString('utf8'), sourceEnv);
+      const stderr = redactString(Buffer.concat(stderrChunks).toString('utf8'), sourceEnv);
+      resolvePromise({
+        binPath: options.binPath,
+        argv: options.argv,
+        cwd: options.cwd,
+        exitCode,
+        signal,
+        stdout,
+        stderr,
+        stdoutBytes,
+        stderrBytes,
+        stdoutTruncated,
+        stderrTruncated,
+        timedOut,
+        durationMs,
+      });
+    };
+
+    child.on('error', (cause) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (killGraceTimer) clearTimeout(killGraceTimer);
+      reject(
+        new CarabinerError(`failed to spawn ${options.binName ?? options.binPath}`, {
+          code: 'E_SPAWN',
+          cause,
+        }),
+      );
+    });
+
+    child.on('close', (exitCode, signal) => {
+      finish(exitCode, signal);
+    });
+  });
+}
+
+/** SIGTERM/SIGKILL a child, including its descendants on win32 via taskkill. */
+function killTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals): void {
+  if (process.platform === 'win32') {
+    if (child.pid !== undefined) {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true });
+    }
+    return;
+  }
+  child.kill(signal);
 }
 
 /** Build the child environment from an allowlist of variable names. */
 export function filterEnv(
-  _envPassthrough: readonly string[],
-  _env: NodeJS.ProcessEnv = process.env,
+  envPassthrough: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  throw new NotImplementedError('filterEnv', 'T2');
+  const filtered: NodeJS.ProcessEnv = {};
+  for (const name of envPassthrough) {
+    const value = env[name];
+    if (value !== undefined) filtered[name] = value;
+  }
+  return filtered;
 }
 
 /** Human-readable one-liner of the resolved command, for diagnostics only. */

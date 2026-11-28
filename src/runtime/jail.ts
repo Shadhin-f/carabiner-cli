@@ -8,7 +8,9 @@
  * Implementation: task T2.
  */
 
-import { NotImplementedError } from '../errors.js';
+import { isAbsolute, relative, resolve } from 'node:path';
+
+import { JailError } from '../errors.js';
 
 export interface JailOptions {
   /** Jail roots from the effective limits, relative to `cwd` unless absolute. */
@@ -27,22 +29,53 @@ export interface JailOptions {
  * @returns the absolute, normalized path to place in argv.
  * @throws JailError with the offending value and the roots it was checked against.
  */
-export function resolveJailed(_value: string, _options: JailOptions): string {
-  throw new NotImplementedError('resolveJailed', 'T2');
+export function resolveJailed(value: string, options: JailOptions): string {
+  const platform = options.platform ?? process.platform;
+  if (value.includes('\0')) {
+    throw new JailError(`path contains a NUL byte: ${JSON.stringify(value)}`, {
+      fix: 'Remove embedded NUL bytes from the path.',
+    });
+  }
+
+  const absolute = isAbsolute(value) ? resolve(value) : resolve(options.cwd, value);
+  const roots = resolveRoots(options);
+
+  for (const root of roots) {
+    if (isContained(absolute, root, platform)) {
+      return absolute;
+    }
+  }
+
+  throw new JailError(
+    `path escapes the configured jail: ${JSON.stringify(value)} (resolved to ${absolute})`,
+    { fix: `Use a path inside one of: ${roots.join(', ')}` },
+  );
 }
 
 /** Non-throwing containment predicate, used by `doctor` and tests. */
 export function isContained(
-  _absolutePath: string,
-  _root: string,
-  _platform: NodeJS.Platform = process.platform,
+  absolutePath: string,
+  root: string,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
-  throw new NotImplementedError('isContained', 'T2');
+  const win32 = platform === 'win32';
+  const a = win32 ? absolutePath.toLowerCase() : absolutePath;
+  const r = win32 ? root.toLowerCase() : root;
+
+  if (win32) {
+    const driveOf = (p: string): string | undefined => /^[a-z]:/.exec(p)?.[0];
+    const aDrive = driveOf(a);
+    const rDrive = driveOf(r);
+    if (aDrive && rDrive && aDrive !== rDrive) return false;
+  }
+
+  const rel = relative(r, a);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
 /** Absolute, normalized jail roots. Exported so `doctor` can report them. */
-export function resolveRoots(_options: JailOptions): string[] {
-  throw new NotImplementedError('resolveRoots', 'T2');
+export function resolveRoots(options: JailOptions): string[] {
+  return options.roots.map((root) => (isAbsolute(root) ? resolve(root) : resolve(options.cwd, root)));
 }
 
 /**

@@ -13,8 +13,8 @@
  * Implementation: task T2.
  */
 
-import { NotImplementedError } from '../errors.js';
-import type { NormalizedOperation } from '../spec/schema.js';
+import { ArgvError } from '../errors.js';
+import type { NormalizedFlag, NormalizedOperation } from '../spec/schema.js';
 
 /** Values an agent may send for a single argument. */
 export type ArgValue = string | number | boolean | readonly string[] | readonly number[];
@@ -40,11 +40,119 @@ export interface BuildArgvOptions {
  * @throws ArgvError on undeclared keys, denied flags or out-of-bounds values.
  */
 export function buildArgv(
-  _op: NormalizedOperation,
-  _args: ToolArgs,
-  _options: BuildArgvOptions = {},
+  op: NormalizedOperation,
+  args: ToolArgs,
+  options: BuildArgvOptions = {},
 ): string[] {
-  throw new NotImplementedError('buildArgv', 'T2');
+  const declaredKeys = new Set<string>([
+    ...op.flags.map((f) => f.argKey),
+    ...op.positionals.map((p) => p.argKey),
+  ]);
+
+  for (const key of Object.keys(args)) {
+    if (args[key] === undefined) continue;
+    if (!declaredKeys.has(key)) {
+      throw new ArgvError(`"${key}" is not a declared argument of operation "${op.id}"`, {
+        argKey: key,
+        fix: `Only pass keys declared under operations.${op.id} (flags or positionals).`,
+      });
+    }
+  }
+
+  const tokens: string[] = [...op.argv];
+
+  for (const flag of op.flags) {
+    const raw = args[flag.argKey];
+    if (raw === undefined) continue;
+    if (!flag.allow) {
+      throw new ArgvError(`flag "${flag.name}" is not allowed on operation "${op.id}"`, {
+        argKey: flag.argKey,
+        fix: `Set \`allow: true\` on operations.${op.id}.flags (${flag.name}) in carabiner.yaml.`,
+      });
+    }
+    const value = flag.type === 'path' ? resolvePathValue(flag, raw, options.resolvedPaths) : raw;
+    tokens.push(...flagTokens(flag, value));
+  }
+
+  if (op.dry_run && options.dryRun) {
+    tokens.push(op.dry_run.flag);
+  }
+
+  const positionalTokens: string[] = [];
+  for (const positional of op.positionals) {
+    const raw = args[positional.argKey];
+    if (raw === undefined) {
+      if (positional.required) {
+        throw new ArgvError(`positional "${positional.name}" is required on operation "${op.id}"`, {
+          argKey: positional.argKey,
+          fix: `Pass "${positional.argKey}" when calling operation "${op.id}".`,
+        });
+      }
+      continue;
+    }
+    if (positional.variadic) {
+      const values = Array.isArray(raw) ? raw : [raw];
+      for (const item of values) {
+        positionalTokens.push(
+          resolveArgValue(positional.name, positional.argKey, positional.type, item, options.resolvedPaths),
+        );
+      }
+    } else {
+      positionalTokens.push(
+        resolveArgValue(positional.name, positional.argKey, positional.type, raw, options.resolvedPaths),
+      );
+    }
+  }
+
+  if (positionalTokens.length > 0) {
+    if (op.end_of_flags) tokens.push('--');
+    tokens.push(...positionalTokens);
+  }
+
+  return tokens;
+}
+
+/** Swap a path-typed flag's raw value(s) for their jail-resolved absolute form. */
+function resolvePathValue(
+  flag: NormalizedFlag,
+  raw: ArgValue,
+  resolvedPaths?: Readonly<Record<string, string>>,
+): ArgValue {
+  const resolved = resolvedPaths?.[flag.argKey];
+  if (resolved === undefined) {
+    throw new ArgvError(`"${flag.argKey}" (${flag.name}) is a path-typed argument but was not jail-resolved`, {
+      argKey: flag.argKey,
+      fix: 'Resolve path-typed args through runtime/jail.ts before calling buildArgv.',
+    });
+  }
+  return flag.repeatable && Array.isArray(raw) ? raw.map(() => resolved) : resolved;
+}
+
+/** Validate and stringify a single scalar value for a flag or positional. */
+function resolveArgValue(
+  name: string,
+  argKey: string,
+  type: 'boolean' | 'string' | 'integer' | 'enum' | 'path',
+  value: ArgValue,
+  resolvedPaths?: Readonly<Record<string, string>>,
+): string {
+  if (type === 'path') {
+    const resolved = resolvedPaths?.[argKey];
+    if (resolved === undefined) {
+      throw new ArgvError(`"${argKey}" (${name}) is a path-typed argument but was not jail-resolved`, {
+        argKey,
+        fix: 'Resolve path-typed args through runtime/jail.ts before calling buildArgv.',
+      });
+    }
+    return resolved;
+  }
+  if (typeof value === 'boolean') {
+    throw new ArgvError(`"${argKey}" (${name}) does not accept a boolean value`, { argKey });
+  }
+  if (Array.isArray(value)) {
+    throw new ArgvError(`"${argKey}" (${name}) does not accept multiple values`, { argKey });
+  }
+  return String(value);
 }
 
 /**
@@ -52,11 +160,63 @@ export function buildArgv(
  * `['--max-count', '20']` or `['--max-count=20']` per joiner, and repeated
  * tokens for `repeatable` flags.
  */
-export function flagTokens(
-  _flag: NormalizedOperation['flags'][number],
-  _value: ArgValue,
-): string[] {
-  throw new NotImplementedError('flagTokens', 'T2');
+export function flagTokens(flag: NormalizedFlag, value: ArgValue): string[] {
+  if (flag.type === 'boolean') {
+    if (value !== true) return [];
+    return [flag.name];
+  }
+
+  const values = flag.repeatable
+    ? Array.isArray(value)
+      ? value
+      : [value]
+    : [value as string | number];
+
+  if (!flag.repeatable && values.length > 1) {
+    throw new ArgvError(`flag "${flag.name}" does not accept multiple values`);
+  }
+
+  const tokens: string[] = [];
+  for (const single of values) {
+    validateFlagValue(flag, single);
+    const text = String(single);
+    if (flag.joiner === 'equals') {
+      tokens.push(`${flag.name}=${text}`);
+    } else {
+      tokens.push(flag.name, text);
+    }
+  }
+  return tokens;
+}
+
+/** Enforce enum/min/max/pattern bounds declared on the flag. */
+function validateFlagValue(flag: NormalizedFlag, value: string | number): void {
+  if (flag.type === 'integer') {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isInteger(n)) {
+      throw new ArgvError(`flag "${flag.name}" requires an integer value, got ${JSON.stringify(value)}`);
+    }
+    if (flag.min !== undefined && n < flag.min) {
+      throw new ArgvError(`flag "${flag.name}" value ${n} is below the minimum of ${flag.min}`);
+    }
+    if (flag.max !== undefined && n > flag.max) {
+      throw new ArgvError(`flag "${flag.name}" value ${n} is above the maximum of ${flag.max}`);
+    }
+    return;
+  }
+  if (flag.type === 'enum') {
+    if (!flag.enum?.includes(String(value))) {
+      throw new ArgvError(
+        `flag "${flag.name}" value ${JSON.stringify(value)} is not one of: ${flag.enum?.join(', ')}`,
+      );
+    }
+    return;
+  }
+  if (flag.type === 'string' && flag.pattern !== undefined) {
+    if (!new RegExp(flag.pattern).test(String(value))) {
+      throw new ArgvError(`flag "${flag.name}" value ${JSON.stringify(value)} does not match the required pattern`);
+    }
+  }
 }
 
 /** Shell metacharacters. We never invoke a shell; `doctor` flags specs that assume one. */
