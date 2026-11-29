@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Minimal CLI used to exercise runtime/exec.ts without depending on a real binary.
+ * Minimal CLI used to exercise runtime/exec.ts and probe/*.ts without
+ * depending on a real binary.
  *
  * Subcommands:
  *   fail            exit with code 7
@@ -8,6 +9,12 @@
  *   sleep           sleep `--ms` (default 10000) milliseconds, then exit 0
  *   echo --echo V   print V verbatim to stdout, one line
  *   env             print the named env var (--name) to stdout
+ *   remote          lists remotes; has a nested `add` subcommand
+ *   remote add      add a remote (depth 2)
+ *   destroy         a deliberately destructive-sounding op, for risk tests
+ *
+ * `--help`, `-h` and `help <path...>` are all understood for every path
+ * above, so tests/probe.test.ts can walk this fixture like a real CLI.
  */
 const args = process.argv.slice(2);
 const sub = args[0];
@@ -16,6 +23,52 @@ function flagValue(name, fallback) {
   const i = args.indexOf(name);
   if (i === -1 || i + 1 >= args.length) return fallback;
   return args[i + 1];
+}
+
+const HELP_TEXT = {
+  '': `usage: fake-cli <command> [options]
+
+Commands:
+  remote        manage remotes
+  destroy       destroy all local state
+`,
+  remote: `usage: fake-cli remote <command>
+
+Commands:
+  add         add a remote
+
+Options:
+  --count <n>      number of retries
+  --mode=<a|b>     run mode
+`,
+  'remote add': `usage: fake-cli remote add <name> <url>
+
+Options:
+  --force         overwrite an existing remote of the same name
+`,
+  destroy: `usage: fake-cli destroy
+
+Options:
+  --force     required to actually destroy anything
+`,
+};
+
+function helpPathFor(tokens) {
+  if (tokens[0] === 'help') return tokens.slice(1).join(' ');
+  const helpIdx = tokens.findIndex((t) => t === '--help' || t === '-h');
+  if (helpIdx === -1) return undefined;
+  return tokens.slice(0, helpIdx).join(' ');
+}
+
+const helpPath = helpPathFor(args);
+if (helpPath !== undefined) {
+  const text = HELP_TEXT[helpPath];
+  if (text === undefined) {
+    process.stderr.write(`fake-cli: unknown path ${JSON.stringify(helpPath)}\n`);
+    process.exit(2);
+  }
+  process.stdout.write(text);
+  process.exit(0);
 }
 
 switch (sub) {

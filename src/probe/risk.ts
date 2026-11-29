@@ -8,8 +8,6 @@
  * Implementation: task T3.
  */
 
-import { NotImplementedError } from '../errors.js';
-
 /** Risk families, ordered by how loudly `doctor` complains. */
 export type RiskCategory = 'destructive' | 'exec' | 'network' | 'write';
 
@@ -74,20 +72,43 @@ export const ALL_RISK_PATTERNS: readonly RiskPattern[] = [
 /**
  * Score an operation path and optionally a flag name.
  *
+ * Command-style patterns (plain words like `rm`, `push`) and flag-style
+ * patterns (dash-prefixed like `--force`, `--url`) never overlap in shape, so
+ * the full pattern set can be reused for both op and flag scoring without
+ * cross-matching.
+ *
  * @param opPath subcommand tokens, e.g. `['remote', 'add']`
  * @param flagName long-form flag, e.g. `--force`; omit to score the op itself
  * @returns deduplicated reason strings, empty when nothing matched
  */
-export function scoreRisk(_opPath: readonly string[], _flagName?: string): string[] {
-  throw new NotImplementedError('scoreRisk', 'T3');
+export function scoreRisk(opPath: readonly string[], flagName?: string): string[] {
+  const reasons = new Set<string>();
+  const tokens = flagName !== undefined ? [flagName] : opPath;
+  const patterns =
+    flagName !== undefined
+      ? [...DESTRUCTIVE_FLAGS, ...EXEC_PATTERNS, ...NETWORK_PATTERNS]
+      : [...DESTRUCTIVE_COMMANDS, ...EXEC_PATTERNS, ...NETWORK_PATTERNS];
+  for (const token of tokens) {
+    for (const { pattern, reason } of patterns) {
+      if (pattern.test(token)) reasons.add(reason);
+    }
+  }
+  return [...reasons];
 }
 
 /** Categorize existing `risk:` reason strings back into families. */
-export function riskCategories(_reasons: readonly string[]): RiskCategory[] {
-  throw new NotImplementedError('riskCategories', 'T3');
+export function riskCategories(reasons: readonly string[]): RiskCategory[] {
+  const categories = new Set<RiskCategory>();
+  for (const reason of reasons) {
+    const category = reason.split(':')[0] as RiskCategory;
+    if (category in RISK_SEVERITY) categories.add(category);
+  }
+  return [...categories];
 }
 
 /** The loudest severity implied by a set of reasons, or undefined when clean. */
-export function worstSeverity(_reasons: readonly string[]): 'critical' | 'warn' | undefined {
-  throw new NotImplementedError('worstSeverity', 'T3');
+export function worstSeverity(reasons: readonly string[]): 'critical' | 'warn' | undefined {
+  const categories = riskCategories(reasons);
+  if (categories.length === 0) return undefined;
+  return categories.some((c) => RISK_SEVERITY[c] === 'critical') ? 'critical' : 'warn';
 }

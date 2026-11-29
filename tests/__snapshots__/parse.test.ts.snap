@@ -1,0 +1,123 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`parseHelp snapshots > parses a docker-style help document 1`] = `
+{
+  "flags": [
+    {
+      "alias": "-a",
+      "description": "Show all containers (default shows just running)",
+      "joiner": "separate",
+      "name": "--all",
+      "type": "boolean",
+    },
+    {
+      "arg_name": "<string>",
+      "description": "Format output using a custom template",
+      "joiner": "equals",
+      "name": "--format",
+      "type": "string",
+    },
+    {
+      "alias": "-q",
+      "description": "Only display container IDs",
+      "joiner": "separate",
+      "name": "--quiet",
+      "type": "boolean",
+    },
+  ],
+  "positionals": [
+    {
+      "name": "OPTIONS",
+      "required": false,
+      "type": "string",
+      "variadic": false,
+    },
+  ],
+  "subcommands": [
+    {
+      "name": "create",
+      "summary": "Create a new container",
+    },
+    {
+      "name": "rm",
+      "summary": "Remove one or more containers",
+    },
+  ],
+  "usage": "Usage:  docker container ls [OPTIONS]",
+}
+`;
+
+exports[`parseHelp snapshots > parses a git-style help document 1`] = `
+{
+  "flags": [
+    {
+      "description": "shorthand for "--pretty=oneline --abbrev-commit"",
+      "joiner": "separate",
+      "name": "--oneline",
+      "type": "boolean",
+    },
+    {
+      "alias": "-n",
+      "arg_name": "<n>",
+      "description": "limit the number of commits to output",
+      "joiner": "separate",
+      "name": "--max-count",
+      "type": "integer",
+    },
+    {
+      "arg_name": "<pattern>",
+      "description": "limit to commits with author matching <pattern>",
+      "joiner": "separate",
+      "name": "--author",
+      "type": "string",
+    },
+  ],
+  "positionals": [
+    {
+      "name": "options",
+      "required": false,
+      "type": "string",
+      "variadic": false,
+    },
+    {
+      "name": "revision-range",
+      "required": false,
+      "type": "string",
+      "variadic": false,
+    },
+    {
+      "name": "path",
+      "required": true,
+      "type": "path",
+      "variadic": true,
+    },
+  ],
+  "subcommands": [
+    {
+      "name": "log",
+      "summary": "show commit logs",
+    },
+    {
+      "name": "status",
+      "summary": "show the working tree status",
+    },
+  ],
+  "usage": "usage: git log [<options>] [<revision-range>] [[--] <path>...]",
+}
+`;
+
+exports[`parseHelp snapshots > parses an ffmpeg-style help document 1`] = `
+{
+  "flags": [],
+  "positionals": [
+    {
+      "name": "options",
+      "required": false,
+      "type": "string",
+      "variadic": false,
+    },
+  ],
+  "subcommands": [],
+  "usage": "usage: ffmpeg [options] [[infile options] -i infile]... {[outfile options] outfile}...",
+}
+`;
