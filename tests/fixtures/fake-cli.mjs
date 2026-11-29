@@ -121,6 +121,12 @@ switch (sub) {
     process.exit(0);
     break;
   }
+  case 'readpaths': {
+    const paths = args.slice(1).filter((a) => a !== '--path');
+    for (const p of paths) process.stdout.write(`path: ${p}\n`);
+    process.exit(0);
+    break;
+  }
   case 'remote': {
     process.stdout.write('origin\n');
     process.exit(0);

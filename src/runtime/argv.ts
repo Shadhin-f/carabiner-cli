@@ -25,10 +25,12 @@ export type ToolArgs = Record<string, ArgValue | undefined>;
 export interface BuildArgvOptions {
   /**
    * Pre-resolved absolute paths for `path`-typed args, keyed by arg key.
-   * The MCP server runs values through `jail.ts` before calling this, so the
-   * jail cannot be bypassed by calling `buildArgv` directly with raw input.
+   * Repeatable flags and variadic positionals carry one resolved path per
+   * element, in order. The MCP server runs values through `jail.ts` before
+   * calling this, so the jail cannot be bypassed by calling `buildArgv`
+   * directly with raw input.
    */
-  resolvedPaths?: Readonly<Record<string, string>>;
+  resolvedPaths?: Readonly<Record<string, string | readonly string[]>>;
   /** Append the operation's dry-run flag (confirm gating / `mode: required`). */
   dryRun?: boolean;
 }
@@ -92,11 +94,11 @@ export function buildArgv(
     }
     if (positional.variadic) {
       const values = Array.isArray(raw) ? raw : [raw];
-      for (const item of values) {
+      values.forEach((item, index) => {
         positionalTokens.push(
-          resolveArgValue(positional.name, positional.argKey, positional.type, item, options.resolvedPaths),
+          resolveArgValue(positional.name, positional.argKey, positional.type, item, options.resolvedPaths, index),
         );
-      }
+      });
     } else {
       positionalTokens.push(
         resolveArgValue(positional.name, positional.argKey, positional.type, raw, options.resolvedPaths),
@@ -116,7 +118,7 @@ export function buildArgv(
 function resolvePathValue(
   flag: NormalizedFlag,
   raw: ArgValue,
-  resolvedPaths?: Readonly<Record<string, string>>,
+  resolvedPaths?: Readonly<Record<string, string | readonly string[]>>,
 ): ArgValue {
   const resolved = resolvedPaths?.[flag.argKey];
   if (resolved === undefined) {
@@ -125,7 +127,19 @@ function resolvePathValue(
       fix: 'Resolve path-typed args through runtime/jail.ts before calling buildArgv.',
     });
   }
-  return flag.repeatable && Array.isArray(raw) ? raw.map(() => resolved) : resolved;
+  if (flag.repeatable && Array.isArray(raw)) {
+    if (!Array.isArray(resolved) || resolved.length !== raw.length) {
+      throw new ArgvError(
+        `"${flag.argKey}" (${flag.name}) has ${raw.length} value(s) but ${Array.isArray(resolved) ? resolved.length : 1} jail-resolved path(s)`,
+        { argKey: flag.argKey },
+      );
+    }
+    return [...resolved];
+  }
+  if (Array.isArray(resolved)) {
+    return resolved[0] as string;
+  }
+  return resolved;
 }
 
 /** Validate and stringify a single scalar value for a flag or positional. */
@@ -134,7 +148,8 @@ function resolveArgValue(
   argKey: string,
   type: 'boolean' | 'string' | 'integer' | 'enum' | 'path',
   value: ArgValue,
-  resolvedPaths?: Readonly<Record<string, string>>,
+  resolvedPaths?: Readonly<Record<string, string | readonly string[]>>,
+  index?: number,
 ): string {
   if (type === 'path') {
     const resolved = resolvedPaths?.[argKey];
@@ -144,7 +159,14 @@ function resolveArgValue(
         fix: 'Resolve path-typed args through runtime/jail.ts before calling buildArgv.',
       });
     }
-    return resolved;
+    if (typeof resolved === 'string') {
+      return resolved;
+    }
+    const picked = index === undefined ? resolved[0] : resolved[index];
+    if (picked === undefined) {
+      throw new ArgvError(`"${argKey}" (${name}) is missing a jail-resolved path at index ${index}`, { argKey });
+    }
+    return picked;
   }
   if (typeof value === 'boolean') {
     throw new ArgvError(`"${argKey}" (${name}) does not accept a boolean value`, { argKey });

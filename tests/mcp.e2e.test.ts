@@ -47,7 +47,7 @@ describe('mcp stdio server (e2e)', () => {
     try {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name).sort();
-      expect(names).toEqual(['deploy', 'greet', 'readpath']);
+      expect(names).toEqual(['deploy', 'greet', 'readpath', 'readpaths']);
     } finally {
       await client.close();
     }
@@ -156,6 +156,28 @@ describe('mcp stdio server (e2e)', () => {
       expect(result.isError).toBeFalsy();
       const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? '';
       expect(text).toContain('fake-cli.mjs');
+    } finally {
+      await client.close();
+    }
+  }, 15000);
+
+  it('resolves each repeatable path flag value to its own distinct jailed path', async () => {
+    const { client, transport } = freshClient();
+    await client.connect(transport);
+    try {
+      const result = await client.callTool({
+        name: 'readpaths',
+        arguments: { path: ['fake-cli.mjs', 'fake.carabiner.yaml'] },
+      });
+      expect(result.isError).toBeFalsy();
+      const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? '';
+      const lines = text.trim().split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain('fake-cli.mjs');
+      expect(lines[1]).toContain('fake.carabiner.yaml');
+      expect(lines[0]).not.toContain(',');
+      expect(lines[1]).not.toContain(',');
+      expect(lines[0]).not.toEqual(lines[1]);
     } finally {
       await client.close();
     }

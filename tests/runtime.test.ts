@@ -154,6 +154,44 @@ describe('buildArgv', () => {
     ]);
   });
 
+  it('resolves each variadic path positional to its own jail-resolved path, not a joined string', () => {
+    const operation = op({
+      id: 'log',
+      argv: ['log'],
+      end_of_flags: true,
+      positionals: [positional({ name: 'paths', type: 'path', variadic: true })],
+    });
+    const cwd = process.cwd();
+    const resolvedPaths = {
+      paths: [join(cwd, 'a.txt'), join(cwd, 'b.txt')],
+    };
+    expect(buildArgv(operation, { paths: ['a.txt', 'b.txt'] }, { resolvedPaths })).toEqual([
+      'log',
+      '--',
+      join(cwd, 'a.txt'),
+      join(cwd, 'b.txt'),
+    ]);
+  });
+
+  it('resolves each repeatable path flag value to its own jail-resolved path', () => {
+    const operation = op({
+      id: 'log',
+      argv: ['log'],
+      flags: [flag({ name: '--path', type: 'path', allow: true, repeatable: true })],
+    });
+    const cwd = process.cwd();
+    const resolvedPaths = {
+      path: [join(cwd, 'a.txt'), join(cwd, 'b.txt')],
+    };
+    expect(buildArgv(operation, { path: ['a.txt', 'b.txt'] }, { resolvedPaths })).toEqual([
+      'log',
+      '--path',
+      join(cwd, 'a.txt'),
+      '--path',
+      join(cwd, 'b.txt'),
+    ]);
+  });
+
   it('carries a shell-metacharacter-laden value as a single literal argv token', () => {
     const operation = op({
       id: 'echo',

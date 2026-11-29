@@ -40,6 +40,16 @@ operations:
         type: path
         allow: true
 
+  readpaths:
+    tool_name: readpaths
+    argv: ['fake-cli.mjs', 'readpaths']
+    allow: true
+    flags:
+      - name: '--path'
+        type: path
+        allow: true
+        repeatable: true
+
   destroy:
     tool_name: destroy
     argv: ['fake-cli.mjs', 'fail']

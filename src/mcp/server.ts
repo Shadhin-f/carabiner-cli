@@ -173,25 +173,23 @@ async function handleCallTool(
   const args = parsed.data as ToolArgs & Record<string, unknown>;
   const confirm = args[CONFIRM_ARG_KEY] === true;
 
-  const resolvedPaths: Record<string, string> = {};
+  const resolvedPaths: Record<string, string | string[]> = {};
   try {
     for (const flag of op.flags) {
       if (flag.type !== 'path' || !flag.allow) continue;
       const raw = args[flag.argKey];
       if (raw === undefined) continue;
-      resolvedPaths[flag.argKey] = resolveJailed(String(raw), {
-        roots: op.limits.cwd_jail,
-        cwd: ctx.cwd,
-      });
+      resolvedPaths[flag.argKey] = Array.isArray(raw)
+        ? raw.map((item) => resolveJailed(String(item), { roots: op.limits.cwd_jail, cwd: ctx.cwd }))
+        : resolveJailed(String(raw), { roots: op.limits.cwd_jail, cwd: ctx.cwd });
     }
     for (const positional of op.positionals) {
       if (positional.type !== 'path') continue;
       const raw = args[positional.argKey];
       if (raw === undefined) continue;
-      resolvedPaths[positional.argKey] = resolveJailed(String(raw), {
-        roots: op.limits.cwd_jail,
-        cwd: ctx.cwd,
-      });
+      resolvedPaths[positional.argKey] = Array.isArray(raw)
+        ? raw.map((item) => resolveJailed(String(item), { roots: op.limits.cwd_jail, cwd: ctx.cwd }))
+        : resolveJailed(String(raw), { roots: op.limits.cwd_jail, cwd: ctx.cwd });
     }
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
@@ -227,7 +225,7 @@ async function runAndAudit(
   toolName: string,
   op: NormalizedOperation,
   args: ToolArgs,
-  resolvedPaths: Record<string, string>,
+  resolvedPaths: Record<string, string | string[]>,
   mode: { dryRun: boolean; confirm: boolean; wrap: (output: string) => string },
 ): Promise<ReturnType<typeof textResult>> {
   const stripped: ToolArgs = {};
