@@ -1,0 +1,101 @@
+# Read-only git inspection: log, diff, status, show. Nothing that writes to the
+# index, the working tree or a remote is allowed here - no commit, push, reset,
+# clean or config. Path positionals are jailed to the repository ("."), and
+# every string/enum value is bounded by a pattern or enum list.
+version: 1
+bin: git
+description: Read-only git history and diff inspection for an agent.
+
+defaults:
+  timeout_ms: 15000
+  max_output_bytes: 200000
+  cwd_jail: ['.']
+
+operations:
+  log:
+    description: Show commit history.
+    argv: ['log']
+    allow: true
+    end_of_flags: true
+    flags:
+      - name: '--oneline'
+        type: boolean
+        allow: true
+      - name: '--max-count'
+        type: integer
+        min: 1
+        max: 200
+        allow: true
+      - name: '--author'
+        type: string
+        pattern: '^[\w .@<>-]{1,100}$'
+        allow: true
+    positionals:
+      - name: path
+        type: path
+        variadic: true
+
+  diff:
+    description: Show changes between commits, the working tree or the index.
+    argv: ['diff']
+    allow: true
+    end_of_flags: true
+    flags:
+      - name: '--stat'
+        type: boolean
+        allow: true
+      - name: '--name-only'
+        type: boolean
+        allow: true
+    positionals:
+      - name: path
+        type: path
+        variadic: true
+
+  status:
+    description: Show the working tree status.
+    argv: ['status']
+    allow: true
+    flags:
+      - name: '--short'
+        type: boolean
+        allow: true
+
+  show:
+    description: Show a single commit or object.
+    argv: ['show']
+    allow: true
+    end_of_flags: true
+    flags:
+      - name: '--stat'
+        type: boolean
+        allow: true
+    positionals:
+      - name: object
+        type: string
+        pattern: '^[\w./~^@:-]{1,200}$'
+        required: true
+
+  # Denied by default: mutates history/refs. Flip allow + confirm deliberately.
+  reset:
+    description: Reset current HEAD to a specified state. Denied by default.
+    argv: ['reset']
+    allow: false
+    risk: ['destructive:reset']
+    confirm: true
+    flags:
+      - name: '--hard'
+        type: boolean
+        risk: ['destructive:hard']
+
+  # Denied by default: reaches the network and mutates the remote.
+  push:
+    description: Update a remote with local commits. Denied by default.
+    argv: ['push']
+    allow: false
+    risk: ['network:transfer']
+    confirm: true
+    flags:
+      - name: '--force'
+        type: boolean
+        risk: ['destructive:force']
