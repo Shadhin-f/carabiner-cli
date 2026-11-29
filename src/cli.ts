@@ -37,7 +37,12 @@ function out(message: string): void {
 export function buildProgram(): Command {
   const program = new Command();
 
+  // Set before any `.command()` call: Commander only propagates
+  // `exitOverride` to subcommands that are created after it is configured,
+  // so a subcommand's own `--help` would otherwise call `process.exit`
+  // directly instead of throwing a `CommanderError` main() can catch.
   program
+    .exitOverride()
     .name('carabiner')
     .description(pkg.description)
     .version(pkg.version, '-v, --version')
@@ -146,7 +151,7 @@ export function buildProgram(): Command {
  * tests can drive the real entry point in-process.
  */
 export async function main(argv: readonly string[] = process.argv): Promise<ExitCode> {
-  const program = buildProgram().exitOverride();
+  const program = buildProgram();
   try {
     await program.parseAsync([...argv]);
     return (process.exitCode as ExitCode | undefined) ?? EXIT.OK;

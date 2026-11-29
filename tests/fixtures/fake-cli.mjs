@@ -121,6 +121,16 @@ switch (sub) {
     process.exit(0);
     break;
   }
+  case 'remote': {
+    process.stdout.write('origin\n');
+    process.exit(0);
+    break;
+  }
+  case 'destroy': {
+    process.stdout.write('destroyed\n');
+    process.exit(0);
+    break;
+  }
   default: {
     process.stderr.write(`fake-cli: unknown subcommand ${JSON.stringify(sub)}\n`);
     process.exit(2);
