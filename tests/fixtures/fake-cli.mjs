@@ -99,6 +99,28 @@ switch (sub) {
     process.exit(0);
     break;
   }
+  case 'greet': {
+    const name = flagValue('--name', 'world');
+    const count = Number(flagValue('--count', '1'));
+    process.stdout.write(`hello ${name} x${count}\n`);
+    process.exit(0);
+    break;
+  }
+  case 'deploy': {
+    if (args.includes('--dry-run')) {
+      process.stdout.write('dry-run: would deploy (--dry-run)\n');
+    } else {
+      process.stdout.write('deployed\n');
+    }
+    process.exit(0);
+    break;
+  }
+  case 'readpath': {
+    const file = flagValue('--file', '');
+    process.stdout.write(`path: ${file}\n`);
+    process.exit(0);
+    break;
+  }
   default: {
     process.stderr.write(`fake-cli: unknown subcommand ${JSON.stringify(sub)}\n`);
     process.exit(2);

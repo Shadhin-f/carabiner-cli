@@ -1,0 +1,46 @@
+version: 1
+bin: node
+description: fixture spec for tests/mcp.e2e.test.ts, wrapping fake-cli.mjs
+
+defaults:
+  timeout_ms: 5000
+  max_output_bytes: 100000
+  cwd_jail: ['.']
+
+operations:
+  greet:
+    tool_name: greet
+    argv: ['fake-cli.mjs', 'greet']
+    allow: true
+    flags:
+      - name: '--name'
+        type: string
+        allow: true
+      - name: '--count'
+        type: integer
+        min: 1
+        max: 5
+        allow: true
+
+  deploy:
+    tool_name: deploy
+    argv: ['fake-cli.mjs', 'deploy']
+    allow: true
+    confirm: true
+    dry_run:
+      flag: '--dry-run'
+      mode: preview
+
+  readpath:
+    tool_name: readpath
+    argv: ['fake-cli.mjs', 'readpath']
+    allow: true
+    flags:
+      - name: '--file'
+        type: path
+        allow: true
+
+  destroy:
+    tool_name: destroy
+    argv: ['fake-cli.mjs', 'fail']
+    allow: false
