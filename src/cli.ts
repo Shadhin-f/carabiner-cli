@@ -9,7 +9,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command, CommanderError } from 'commander';
 import { EXIT, type ExitCode, isCarabinerError } from './errors.js';
@@ -125,15 +125,23 @@ export function buildProgram(): Command {
         );
       }
       const spec = loadSpec({ specPath: opts.spec, cwd: opts.cwd });
+      const specPath = spec.specPath ? relative(opts.cwd, spec.specPath) : opts.spec;
       const result =
         target === 'skill'
-          ? emitSkill({ spec, name: opts.name, outDir: opts.out, specPath: opts.spec })
+          ? emitSkill({
+              spec,
+              name: opts.name,
+              outDir: opts.out,
+              specPath,
+              stdout: opts.stdout,
+            })
           : emitMcpJson({
               spec,
               name: opts.name,
               outPath: opts.out,
-              specPath: opts.spec,
+              specPath,
               cwd: opts.cwd,
+              stdout: opts.stdout,
             });
 
       if (opts.stdout) {

@@ -79,10 +79,6 @@ describe('carabiner doctor / emit (real entry point)', () => {
     expect(code).toBe(0);
   });
 
-  // emitMcpJson/emitSkill (task T6) are not implemented yet; these assert the
-  // CLI wiring - spec loading, target validation, option plumbing - reaches
-  // them and surfaces their NotImplementedError as a normal exit-1 failure
-  // rather than crashing uncaught.
   it('emit mcp-json rejects an unknown target before touching the spec', async () => {
     const specPath = join(tmpDir, 'carabiner.yaml');
     writeFileSync(
@@ -111,7 +107,7 @@ describe('carabiner doctor / emit (real entry point)', () => {
     expect(code).toBe(EXIT.USAGE);
   });
 
-  it('emit mcp-json loads the spec and reaches the (unimplemented) emitter', async () => {
+  it('emit mcp-json writes a server entry referencing the spec', async () => {
     const specPath = join(tmpDir, 'carabiner.yaml');
     writeFileSync(
       specPath,
@@ -139,8 +135,175 @@ describe('carabiner doctor / emit (real entry point)', () => {
       '--out',
       outPath,
     ]);
-    expect(code).toBe(EXIT.ERROR);
+    expect(code).toBe(0);
+    expect(existsSync(outPath)).toBe(true);
+
+    const doc = JSON.parse(readFileSync(outPath, 'utf8')) as {
+      mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
+    };
+    const entry = doc.mcpServers['carabiner-node'];
+    expect(entry).toBeDefined();
+    expect(entry?.command).toBe('npx');
+    expect(entry?.args).toEqual(['-y', 'carabiner', 'serve', '--spec', 'carabiner.yaml']);
+    expect(entry?.env).toEqual({});
+  });
+
+  it('emit mcp-json merges into an existing .mcp.json without touching other servers', async () => {
+    const specPath = join(tmpDir, 'carabiner.yaml');
+    writeFileSync(
+      specPath,
+      stringifySpec({
+        version: 1,
+        bin: 'node',
+        defaults: {},
+        operations: {
+          greet: { argv: ['greet'], allow: true, flags: [], positionals: [] },
+        },
+      }),
+      'utf8',
+    );
+    const outPath = join(tmpDir, 'mcp.json');
+    writeFileSync(
+      outPath,
+      JSON.stringify({ mcpServers: { other: { command: 'foo', args: [], env: {} } } }, null, 2),
+      'utf8',
+    );
+
+    const code = await main([
+      'node',
+      'carabiner',
+      'emit',
+      'mcp-json',
+      '--spec',
+      specPath,
+      '--cwd',
+      tmpDir,
+      '--out',
+      outPath,
+    ]);
+    expect(code).toBe(0);
+
+    const doc = JSON.parse(readFileSync(outPath, 'utf8')) as {
+      mcpServers: Record<string, unknown>;
+    };
+    expect(doc.mcpServers.other).toEqual({ command: 'foo', args: [], env: {} });
+    expect(doc.mcpServers['carabiner-node']).toBeDefined();
+  });
+
+  it('emit mcp-json fails with NO_ALLOWED_OPS when the spec allows nothing', async () => {
+    const specPath = join(tmpDir, 'carabiner.yaml');
+    writeFileSync(
+      specPath,
+      stringifySpec({
+        version: 1,
+        bin: 'node',
+        defaults: {},
+        operations: {
+          greet: { argv: ['greet'], allow: false, flags: [], positionals: [] },
+        },
+      }),
+      'utf8',
+    );
+    const outPath = join(tmpDir, 'mcp.json');
+
+    const code = await main([
+      'node',
+      'carabiner',
+      'emit',
+      'mcp-json',
+      '--spec',
+      specPath,
+      '--cwd',
+      tmpDir,
+      '--out',
+      outPath,
+    ]);
+    expect(code).toBe(EXIT.NO_ALLOWED_OPS);
     expect(existsSync(outPath)).toBe(false);
+  });
+
+  it('emit skill writes SKILL.md with the allowed tool and the mcp-json snippet', async () => {
+    const specPath = join(tmpDir, 'carabiner.yaml');
+    writeFileSync(
+      specPath,
+      stringifySpec({
+        version: 1,
+        bin: 'node',
+        defaults: {},
+        operations: {
+          greet: { argv: ['greet'], allow: true, flags: [], positionals: [] },
+          destroy: { argv: ['destroy'], allow: false, flags: [], positionals: [] },
+        },
+      }),
+      'utf8',
+    );
+
+    const code = await main([
+      'node',
+      'carabiner',
+      'emit',
+      'skill',
+      '--spec',
+      specPath,
+      '--cwd',
+      tmpDir,
+      '--out',
+      tmpDir,
+    ]);
+    expect(code).toBe(0);
+
+    const skillPath = join(tmpDir, '.claude', 'skills', 'node', 'SKILL.md');
+    expect(existsSync(skillPath)).toBe(true);
+    const content = readFileSync(skillPath, 'utf8');
+    expect(content).toContain('name: node');
+    expect(content).toContain('greet');
+    expect(content).toContain('destroy');
+    expect(content).toContain('mcpServers');
+    expect(content).toContain('carabiner-node');
+  });
+
+  it('emit skill --stdout prints content without writing files', async () => {
+    const specPath = join(tmpDir, 'carabiner.yaml');
+    writeFileSync(
+      specPath,
+      stringifySpec({
+        version: 1,
+        bin: 'node',
+        defaults: {},
+        operations: {
+          greet: { argv: ['greet'], allow: true, flags: [], positionals: [] },
+        },
+      }),
+      'utf8',
+    );
+
+    const lines: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+      lines.push(String(chunk));
+      return (originalWrite as (...a: unknown[]) => boolean)(chunk, ...rest);
+    }) as typeof process.stdout.write;
+    let code: number;
+    try {
+      code = await main([
+        'node',
+        'carabiner',
+        'emit',
+        'skill',
+        '--spec',
+        specPath,
+        '--cwd',
+        tmpDir,
+        '--out',
+        tmpDir,
+        '--stdout',
+      ]);
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    expect(code).toBe(0);
+    expect(lines.join('')).toContain('name: node');
+    expect(existsSync(join(tmpDir, '.claude'))).toBe(false);
   });
 });
 
