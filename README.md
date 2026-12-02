@@ -1,5 +1,7 @@
 # Carabiner
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/shadhin-f-carabiner-cli-6knn2k?v=cb146a71b1829d1a1d9969027dbc3c04)](https://m8ven.ai/mcp/shadhin-f-carabiner-cli-6knn2k?s=readme)
+
 > Clip any existing CLI onto your coding agent — typed, allowlisted, audited, no shell access.
 
 Agents get CLIs one of two bad ways today: a raw shell tool (one prompt injection away from
